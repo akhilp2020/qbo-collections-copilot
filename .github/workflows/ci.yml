@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Install Poetry
+      uses: snok/install-poetry@v1
+      with:
+        version: 1.7.1
+        virtualenvs-create: true
+        virtualenvs-in-project: true
+
+    - name: Load cached venv
+      id: cached-poetry-dependencies
+      uses: actions/cache@v4
+      with:
+        path: .venv
+        key: venv-${{ runner.os }}-${{ matrix.python-version }}-${{ hashFiles('**/poetry.lock') }}
+
+    - name: Install dependencies
+      if: steps.cached-poetry-dependencies.outputs.cache-hit != 'true'
+      run: poetry install --no-interaction --no-root
+
+    - name: Install project
+      run: poetry install --no-interaction
+
+    - name: Lint with ruff
+      run: |
+        poetry run ruff check app/ tests/
+
+    - name: Format check with ruff
+      run: |
+        poetry run ruff format --check app/ tests/
+
+    - name: Type check with mypy
+      continue-on-error: true  # Optional for now
+      run: |
+        poetry run mypy app/
+
+    - name: Run tests with pytest
+      env:
+        DB_URL: sqlite:////tmp/ci.db
+        APP_ENCRYPTION_KEY: test-encryption-key-for-ci-32-chars-minimum
+        INTUIT_CLIENT_ID: test-client-id
+        INTUIT_CLIENT_SECRET: test-client-secret
+      run: |
+        poetry run pytest --cov=app --cov-report=xml --cov-report=term -v
+
+    - name: Upload coverage reports
+      uses: codecov/codecov-action@v4
+      if: matrix.python-version == '3.11'
+      with:
+        file: ./coverage.xml
+        fail_ci_if_error: false
+      continue-on-error: true
